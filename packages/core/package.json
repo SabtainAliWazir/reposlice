@@ -1,0 +1,27 @@
+{
+  "name": "@reposlice/core",
+  "version": "0.1.0",
+  "description": "Core TS/JS import-graph slicer, ignore filter, secret redactor, and token estimator for RepoSlice",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "gpt-tokenizer": "^2.8.0",
+    "ignore": "^7.0.0",
+    "typescript": "^5.7.2"
+  },
+  "devDependencies": {
+    "vitest": "^3.0.5"
+  }
+}

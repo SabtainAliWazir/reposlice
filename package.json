@@ -1,0 +1,19 @@
+{
+  "name": "reposlice-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Surgical Repo-to-Prompt Context Packer for TypeScript & JavaScript codebases",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=packages/core && npm run build --workspace=packages/cli && npm run build --workspace=apps/web",
+    "test": "npm run test --workspace=packages/core",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "typecheck": "npm run typecheck --workspace=packages/core && npm run typecheck --workspace=packages/cli && npm run typecheck --workspace=apps/web"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

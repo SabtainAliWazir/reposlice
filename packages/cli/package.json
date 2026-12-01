@@ -1,0 +1,38 @@
+{
+  "name": "reposlice",
+  "version": "0.1.0",
+  "description": "Surgical Repo-to-Prompt Context Packer: slice TypeScript & JavaScript repos by import graph and git diff with hard token budgets.",
+  "type": "module",
+  "bin": {
+    "reposlice": "./dist/cli.js"
+  },
+  "main": "./dist/cli.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "llm",
+    "prompt",
+    "context",
+    "repomix",
+    "gitingest",
+    "typescript",
+    "dependency-graph",
+    "ai-tools"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@reposlice/core": "*",
+    "commander": "^13.1.0",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
