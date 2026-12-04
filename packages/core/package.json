@@ -9,6 +9,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./meta": {
+      "types": "./dist/meta.d.ts",
+      "import": "./dist/meta.js"
+    },
+    "./ignore": {
+      "types": "./dist/ignore.d.ts",
+      "import": "./dist/ignore.js"
     }
   },
   "scripts": {

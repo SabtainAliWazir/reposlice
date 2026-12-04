@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { formatTokenCount, isCodeFile } from '@reposlice/core';
+import { formatTokenCount, isCodeFile } from '@reposlice/core/meta';
 
 export interface TreemapItem {
   path: string;

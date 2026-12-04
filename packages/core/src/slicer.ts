@@ -8,7 +8,7 @@ import {
 import { createIgnoreFilter, isLikelyBinary, normalizePosixPath } from './ignore.js';
 import { redactSecrets } from './redact.js';
 import { estimateTokens } from './tokenizer.js';
-import { loadProjectPathConfig } from './tsconfig.js';
+import { loadProjectPathConfig, type ProjectPathConfig } from './tsconfig.js';
 import type {
   PackedFile,
   SkippedFile,
@@ -18,11 +18,28 @@ import type {
   VirtualFile,
 } from './types.js';
 
-interface PreparedFile {
+export interface PreparedFile {
   path: string;
   content: string;
   redactions: number;
   estimatedTokens: number;
+}
+
+export interface PrepareRepoOptions {
+  redactSecrets?: boolean;
+  customIgnore?: string[];
+}
+
+export interface PreparedRepoIndex {
+  fileMap: Map<string, VirtualFile>;
+  preparedMap: Map<string, PreparedFile>;
+  baseSkipped: SkippedFile[];
+  totalRepoTokensEst: number;
+  pathConfig: ProjectPathConfig;
+  parsedCache: Map<string, ParsedModule>;
+  codeFiles: string[];
+  redactSecrets: boolean;
+  customIgnoreKey: string;
 }
 
 interface QueueNode {
@@ -32,16 +49,17 @@ interface QueueNode {
   requestedNames?: string[] | '*';
 }
 
-export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): SliceResult {
-  const depthLimit = options.depth ?? 2;
-  const budget = options.budget;
-  const smartBarrels = options.smartBarrels ?? true;
-  const includeTypes = options.includeTypes ?? true;
-  const includeDynamic = options.includeDynamic ?? true;
+/**
+ * Pre-filters, redacts, token-counts, and resolves project path aliases once per repository,
+ * caching TS/JS AST parses lazily across subsequent `slicePreparedRepo` calls.
+ */
+export function prepareRepoIndex(
+  rawFiles: VirtualFile[],
+  options: PrepareRepoOptions = {},
+): PreparedRepoIndex {
   const shouldRedact = options.redactSecrets ?? true;
-  const format = options.format ?? 'xml';
+  const customIgnore = options.customIgnore ?? [];
 
-  // Normalize all incoming virtual file paths
   const normalizedInput: VirtualFile[] = [];
   const gitignoreContents: string[] = [];
 
@@ -54,20 +72,18 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
     }
   }
 
-  const ignoreFilter = createIgnoreFilter(gitignoreContents, options.customIgnore ?? []);
-  const skipped: SkippedFile[] = [];
-  const warnings: string[] = [];
-
+  const ignoreFilter = createIgnoreFilter(gitignoreContents, customIgnore);
+  const baseSkipped: SkippedFile[] = [];
   const fileMap = new Map<string, VirtualFile>();
   const preparedMap = new Map<string, PreparedFile>();
 
   for (const vf of normalizedInput) {
     if (ignoreFilter.isIgnored(vf.path)) {
-      skipped.push({ path: vf.path, reason: 'ignored', estimatedTokens: 0 });
+      baseSkipped.push({ path: vf.path, reason: 'ignored', estimatedTokens: 0 });
       continue;
     }
     if (isLikelyBinary(vf.content)) {
-      skipped.push({ path: vf.path, reason: 'binary', estimatedTokens: 0 });
+      baseSkipped.push({ path: vf.path, reason: 'binary', estimatedTokens: 0 });
       continue;
     }
 
@@ -86,9 +102,42 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
   }
 
   let totalRepoTokensEst = 0;
+  const codeFiles: string[] = [];
   for (const pf of preparedMap.values()) {
     totalRepoTokensEst += pf.estimatedTokens;
+    if (isCodeFile(pf.path)) {
+      codeFiles.push(pf.path);
+    }
   }
+  codeFiles.sort((a, b) => a.localeCompare(b));
+
+  return {
+    fileMap,
+    preparedMap,
+    baseSkipped,
+    totalRepoTokensEst,
+    pathConfig: loadProjectPathConfig(fileMap),
+    parsedCache: new Map<string, ParsedModule>(),
+    codeFiles,
+    redactSecrets: shouldRedact,
+    customIgnoreKey: JSON.stringify(customIgnore),
+  };
+}
+
+export function slicePreparedRepo(
+  index: PreparedRepoIndex,
+  options: SliceOptions = {},
+): SliceResult {
+  const depthLimit = options.depth ?? 2;
+  const budget = options.budget;
+  const smartBarrels = options.smartBarrels ?? true;
+  const includeTypes = options.includeTypes ?? true;
+  const includeDynamic = options.includeDynamic ?? true;
+  const format = options.format ?? 'xml';
+
+  const { fileMap, preparedMap, totalRepoTokensEst, pathConfig, parsedCache } = index;
+  const skipped: SkippedFile[] = [...index.baseSkipped];
+  const warnings: string[] = [];
 
   const normalizedEntries = (options.entries ?? [])
     .map((e) => normalizePosixPath(e))
@@ -122,10 +171,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
       });
     }
   } else {
-    // Surgical TS/JS import-graph BFS slicing
-    const pathConfig = loadProjectPathConfig(fileMap);
-    const parsedCache = new Map<string, ParsedModule>();
-
     const getParsed = (p: string): ParsedModule | undefined => {
       if (!isCodeFile(p)) return undefined;
       let cached = parsedCache.get(p);
@@ -157,7 +202,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
       const pf = preparedMap.get(node.path);
       if (!pf) continue;
 
-      // Track caller references & requested symbols for smart barrel resolution
       if (node.importedBy) {
         const existingPacked = includedByPath.get(node.path);
         if (existingPacked && !existingPacked.importedBy.includes(node.importedBy)) {
@@ -193,7 +237,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
         if (
           budget !== undefined &&
           includedTokensEst + pf.estimatedTokens > budget &&
-          // Always allow first entry if single file? No, respect hard budget cap strictly unless warn
           !skippedSet.has(node.path)
         ) {
           hitBudgetCap = true;
@@ -225,7 +268,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
         packedFiles.push(packed);
       }
 
-      // Avoid redundant expansion unless new barrel symbols were requested
       const expansionKey = `${node.path}@${node.depth}`;
       if (expandedWith.has(expansionKey) && !hasNewRequestedSymbols) {
         continue;
@@ -246,7 +288,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
         requestedNames,
       });
 
-      // Deterministic ordering
       edges.sort((a, b) => a.targetPath.localeCompare(b.targetPath));
 
       for (const edge of edges) {
@@ -276,7 +317,6 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
       }
     }
 
-    // Record remaining prepared files that were never reached
     for (const pf of preparedMap.values()) {
       if (!includedByPath.has(pf.path) && !skippedSet.has(pf.path)) {
         skipped.push({
@@ -318,4 +358,12 @@ export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): 
     output,
     warnings,
   };
+}
+
+export function sliceRepo(rawFiles: VirtualFile[], options: SliceOptions = {}): SliceResult {
+  const index = prepareRepoIndex(rawFiles, {
+    redactSecrets: options.redactSecrets,
+    customIgnore: options.customIgnore,
+  });
+  return slicePreparedRepo(index, options);
 }

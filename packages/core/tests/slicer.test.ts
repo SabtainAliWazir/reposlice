@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseBudget,
+  prepareRepoIndex,
   redactSecrets,
+  slicePreparedRepo,
   sliceRepo,
   type VirtualFile,
 } from '../src/index.js';
@@ -192,6 +194,24 @@ describe('sliceRepo', () => {
     expect(xml.output).toContain('<reposlice mode="slice"');
     expect(md.output).toContain('# RepoSlice Context (Surgical Slice)');
     expect(() => JSON.parse(json.output)).not.toThrow();
+  });
+
+  it('reuses prepared index and AST parse cache across repeated slices', () => {
+    const repo = makeRepo();
+    const index = prepareRepoIndex(repo);
+    expect(index.codeFiles).toContain('src/auth/login.ts');
+
+    const d1 = slicePreparedRepo(index, { entries: ['src/auth/login.ts'], depth: 1 });
+    const cacheSizeAfterD1 = index.parsedCache.size;
+    expect(cacheSizeAfterD1).toBeGreaterThan(0);
+
+    const d2 = slicePreparedRepo(index, { entries: ['src/auth/login.ts'], depth: 2 });
+    expect(d2.stats.includedFiles).toBeGreaterThanOrEqual(d1.stats.includedFiles);
+    expect(index.parsedCache.size).toBeGreaterThanOrEqual(cacheSizeAfterD1);
+
+    // Identical output to uncached sliceRepo
+    const direct = sliceRepo(repo, { entries: ['src/auth/login.ts'], depth: 2 });
+    expect(d2.output).toBe(direct.output);
   });
 });
 

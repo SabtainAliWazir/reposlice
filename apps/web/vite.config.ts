@@ -6,9 +6,23 @@ import path from 'node:path';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      '@reposlice/core': path.resolve(__dirname, '../../packages/core/src/index.ts'),
-    },
+    alias: [
+      {
+        find: '@reposlice/core/meta',
+        replacement: path.resolve(__dirname, '../../packages/core/src/meta.ts'),
+      },
+      {
+        find: '@reposlice/core/ignore',
+        replacement: path.resolve(__dirname, '../../packages/core/src/ignore.ts'),
+      },
+      {
+        find: '@reposlice/core',
+        replacement: path.resolve(__dirname, '../../packages/core/src/index.ts'),
+      },
+    ],
+  },
+  worker: {
+    format: 'es',
   },
   optimizeDeps: {
     include: ['gpt-tokenizer', 'ignore', 'typescript', 'fflate'],

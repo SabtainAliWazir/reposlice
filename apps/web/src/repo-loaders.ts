@@ -1,9 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import {
-  createIgnoreFilter,
-  normalizePosixPath,
-  type VirtualFile,
-} from '@reposlice/core';
+import { createIgnoreFilter } from '@reposlice/core/ignore';
+import { normalizePosixPath, type VirtualFile } from '@reposlice/core/meta';
 
 const MAX_FILE_BYTES = 1_200_000;
 const SKIP_DIR_SEGMENTS = new Set([

@@ -16,10 +16,10 @@ import {
   formatTokenCount,
   isCodeFile,
   MODEL_PRESETS,
-  sliceRepo,
   type OutputFormat,
+  type SliceResult,
   type VirtualFile,
-} from '@reposlice/core';
+} from '@reposlice/core/meta';
 import { TokenTreemap, type TreemapItem } from './components/TokenTreemap';
 import {
   createSampleRepo,
@@ -28,9 +28,11 @@ import {
   loadFromGitHubRepo,
   loadFromZipFile,
 } from './repo-loaders';
+import { useSlicerWorker } from './workers/useSlicerWorker';
 
 export function App() {
   const [repoName, setRepoName] = useState<string>('acme-saas (sample)');
+  const [repoVersion, setRepoVersion] = useState<number>(1);
   const [files, setFiles] = useState<VirtualFile[]>(() => createSampleRepo());
   const [entries, setEntries] = useState<string[]>(['src/auth/login.ts']);
   const [depth, setDepth] = useState<number>(2);
@@ -52,27 +54,60 @@ export function App() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
 
-  const result = useMemo(
-    () =>
-      sliceRepo(files, {
-        entries,
-        depth,
-        budget: useBudgetCap ? budget : undefined,
-        smartBarrels,
-        redactSecrets,
-        format,
-      }),
-    [files, entries, depth, useBudgetCap, budget, smartBarrels, redactSecrets, format],
+  const repoKey = `${repoName}#${repoVersion}`;
+  const sliceOptions = useMemo(
+    () => ({
+      entries,
+      depth,
+      budget: useBudgetCap ? budget : undefined,
+      smartBarrels,
+      redactSecrets,
+      format,
+    }),
+    [entries, depth, useBudgetCap, budget, smartBarrels, redactSecrets, format],
   );
 
-  const codeFiles = useMemo(
-    () =>
-      files
-        .map((f) => f.path)
-        .filter((p) => isCodeFile(p))
-        .sort((a, b) => a.localeCompare(b)),
-    [files],
+  const {
+    result: workerResult,
+    codeFiles: workerCodeFiles,
+    isSlicing,
+    durationMs,
+    cacheHit,
+    workerError,
+  } = useSlicerWorker(repoKey, files, sliceOptions);
+
+  const emptyFallback: SliceResult = useMemo(
+    () => ({
+      files: [],
+      skipped: [],
+      stats: {
+        mode: entries.length > 0 ? 'slice' : 'full',
+        totalRepoFiles: files.length,
+        totalRepoTokensEst: 0,
+        includedFiles: 0,
+        includedTokensEst: 0,
+        reductionPercent: 0,
+        totalRedactions: 0,
+        hitBudgetCap: false,
+        budget: useBudgetCap ? budget : undefined,
+        depth,
+      },
+      tree: '',
+      output: '',
+      warnings: [],
+    }),
+    [entries.length, files.length, useBudgetCap, budget, depth],
   );
+
+  const result = workerResult ?? emptyFallback;
+
+  const codeFiles = useMemo(() => {
+    if (workerCodeFiles.length > 0) return workerCodeFiles;
+    return files
+      .map((f) => f.path)
+      .filter((p) => isCodeFile(p))
+      .sort((a, b) => a.localeCompare(b));
+  }, [workerCodeFiles, files]);
 
   const treemapItems = useMemo<TreemapItem[]>(() => {
     const items: TreemapItem[] = [];
@@ -103,6 +138,7 @@ export function App() {
     setErrorMsg('');
     setFiles(loaded);
     setRepoName(label);
+    setRepoVersion((v) => v + 1);
     const firstCode = loaded.find((f) => isCodeFile(f.path) && !f.path.endsWith('.d.ts'));
     setEntries(firstCode ? [firstCode.path] : []);
   }, []);
@@ -376,14 +412,14 @@ export function App() {
             )}
           </form>
 
-          {(loadingMsg || errorMsg) && (
+          {(loadingMsg || errorMsg || workerError) && (
             <div className="lg:col-span-12">
               {loadingMsg && (
                 <p className="font-mono text-xs text-cyan-400">{loadingMsg}</p>
               )}
-              {errorMsg && (
+              {(errorMsg || workerError) && (
                 <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {errorMsg}
+                  {errorMsg || workerError}
                 </p>
               )}
             </div>
@@ -393,13 +429,26 @@ export function App() {
         {/* Hero Before/After Stats + Model Budget Bar */}
         <section className="grid gap-4 lg:grid-cols-12">
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4 lg:col-span-5">
-            <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline justify-between gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
                 Context Reduction
               </span>
-              <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
-                {result.stats.reductionPercent.toFixed(1)}% saved
-              </span>
+              <div className="flex items-center gap-2">
+                {isSlicing ? (
+                  <span className="font-mono text-[11px] text-cyan-400">
+                    Slicing in worker...
+                  </span>
+                ) : (
+                  durationMs !== null && (
+                    <span className="font-mono text-[11px] text-zinc-500">
+                      {durationMs}ms {cacheHit ? '• cached AST' : '• indexed'}
+                    </span>
+                  )
+                )}
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
+                  {result.stats.reductionPercent.toFixed(1)}% saved
+                </span>
+              </div>
             </div>
 
             <div className="mt-3 flex items-baseline gap-3 font-mono">

@@ -1,4 +1,7 @@
 import ignoreModule from 'ignore';
+import { normalizePosixPath } from './meta.js';
+
+export { normalizePosixPath };
 
 // Handle both ESM default export and CJS interop across Node/Vite
 const createIgnore =
@@ -59,14 +62,6 @@ export const DEFAULT_IGNORE_PATTERNS: string[] = [
   '*.sqlite',
   '*.db',
 ];
-
-export function normalizePosixPath(inputPath: string): string {
-  return inputPath
-    .replace(/\\/g, '/')
-    .replace(/^\.\//, '')
-    .replace(/^\/+/, '')
-    .replace(/\/+/g, '/');
-}
 
 export function isLikelyBinary(content: string): boolean {
   if (!content) return false;

@@ -1,17 +1,9 @@
 import ts from 'typescript';
+import { CODE_EXTENSIONS, isCodeFile } from './meta.js';
 import { joinPosix, type ProjectPathConfig } from './tsconfig.js';
 import type { VirtualFile } from './types.js';
 
-export const CODE_EXTENSIONS = new Set([
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-]);
+export { CODE_EXTENSIONS, isCodeFile };
 
 const PROBABLE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
@@ -35,12 +27,6 @@ export interface ParsedModule {
   reExports: ParsedReExport[];
   /** True if the module declares functions/classes/variables/default export of its own. */
   hasOwnDeclarations: boolean;
-}
-
-export function isCodeFile(posixPath: string): boolean {
-  const dotIdx = posixPath.lastIndexOf('.');
-  if (dotIdx === -1) return false;
-  return CODE_EXTENSIONS.has(posixPath.slice(dotIdx).toLowerCase());
 }
 
 function getScriptKind(posixPath: string): ts.ScriptKind {
