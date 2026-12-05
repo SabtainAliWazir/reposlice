@@ -64,6 +64,114 @@ export async function loadFromDirectoryHandle(
   return files;
 }
 
+function readAllDirectoryEntries(
+  dirEntry: FileSystemDirectoryEntry,
+): Promise<FileSystemEntry[]> {
+  const reader = dirEntry.createReader();
+  const all: FileSystemEntry[] = [];
+
+  return new Promise((resolve, reject) => {
+    const readBatch = () => {
+      // Chromium returns at most 100 entries per readEntries() call, so loop until empty.
+      reader.readEntries(
+        (batch) => {
+          if (batch.length === 0) {
+            resolve(all);
+          } else {
+            all.push(...batch);
+            readBatch();
+          }
+        },
+        (err) => reject(err),
+      );
+    };
+    readBatch();
+  });
+}
+
+function readEntryFile(fileEntry: FileSystemFileEntry): Promise<File> {
+  return new Promise((resolve, reject) => {
+    fileEntry.file(resolve, reject);
+  });
+}
+
+/**
+ * Recursively loads files or dropped folders from a DataTransfer payload.
+ * DataTransfer.files does not recurse subdirectories when a folder is dropped,
+ * so we traverse DataTransferItem.webkitGetAsEntry() and fall back to FileList.
+ */
+export async function loadFromDataTransfer(
+  dataTransfer: DataTransfer,
+): Promise<{ files: VirtualFile[]; label: string }> {
+  const droppedZip = dataTransfer.files?.[0];
+  if (
+    dataTransfer.files?.length === 1 &&
+    droppedZip &&
+    droppedZip.name.toLowerCase().endsWith('.zip')
+  ) {
+    return {
+      files: await loadFromZipFile(droppedZip),
+      label: droppedZip.name,
+    };
+  }
+
+  const items = Array.from(dataTransfer.items ?? []);
+  const entries = items
+    .map((item) =>
+      typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null,
+    )
+    .filter((entry): entry is FileSystemEntry => entry !== null);
+
+  if (entries.length === 0) {
+    if (dataTransfer.files?.length > 0) {
+      return {
+        files: await loadFromFileList(dataTransfer.files),
+        label: 'dropped-files',
+      };
+    }
+    return { files: [], label: 'dropped-files' };
+  }
+
+  const singleDir = entries.length === 1 && entries[0].isDirectory ? entries[0] : null;
+  const label = singleDir ? singleDir.name : entries.length === 1 ? entries[0].name : 'dropped-folder';
+  const files: VirtualFile[] = [];
+
+  async function walkEntry(entry: FileSystemEntry, prefix: string): Promise<void> {
+    if (entry.isDirectory) {
+      if (SKIP_DIR_SEGMENTS.has(entry.name)) return;
+      const children = await readAllDirectoryEntries(entry as FileSystemDirectoryEntry);
+      for (const child of children) {
+        const nextPrefix = prefix ? `${prefix}/${child.name}` : child.name;
+        await walkEntry(child, nextPrefix);
+      }
+      return;
+    }
+
+    if (entry.isFile) {
+      const rel = normalizePosixPath(prefix || entry.name);
+      if (!rel || shouldSkipPathEarly(rel)) return;
+      const file = await readEntryFile(entry as FileSystemFileEntry);
+      if (file.size > MAX_FILE_BYTES) return;
+      const content = await file.text();
+      files.push({ path: rel, content, sizeBytes: file.size });
+    }
+  }
+
+  if (singleDir) {
+    // Strip the single dropped root folder name so paths stay relative to repo root
+    const children = await readAllDirectoryEntries(singleDir as FileSystemDirectoryEntry);
+    for (const child of children) {
+      await walkEntry(child, child.name);
+    }
+  } else {
+    for (const entry of entries) {
+      await walkEntry(entry, entry.name);
+    }
+  }
+
+  return { files, label };
+}
+
 export async function loadFromZipFile(zipFile: File): Promise<VirtualFile[]> {
   const buffer = new Uint8Array(await zipFile.arrayBuffer());
   const unzipped = unzipSync(buffer);

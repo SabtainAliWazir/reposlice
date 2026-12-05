@@ -23,6 +23,7 @@ import {
 import { TokenTreemap, type TreemapItem } from './components/TokenTreemap';
 import {
   createSampleRepo,
+  loadFromDataTransfer,
   loadFromDirectoryHandle,
   loadFromFileList,
   loadFromGitHubRepo,
@@ -206,30 +207,18 @@ export function App() {
     setIsDragging(false);
     setErrorMsg('');
 
-    const droppedFile = e.dataTransfer.files?.[0];
-    if (droppedFile && droppedFile.name.toLowerCase().endsWith('.zip')) {
-      setLoadingMsg(`Unzipping ${droppedFile.name}...`);
-      try {
-        const loaded = await loadFromZipFile(droppedFile);
-        applyLoadedRepo(loaded, droppedFile.name);
-      } catch (err) {
-        setErrorMsg((err as Error).message);
-      } finally {
-        setLoadingMsg('');
+    setLoadingMsg('Reading dropped files/folder...');
+    try {
+      const { files: loaded, label } = await loadFromDataTransfer(e.dataTransfer);
+      if (loaded.length === 0) {
+        setErrorMsg('No readable files found in the dropped item.');
+        return;
       }
-      return;
-    }
-
-    if (e.dataTransfer.files?.length > 0) {
-      setLoadingMsg('Reading dropped files...');
-      try {
-        const loaded = await loadFromFileList(e.dataTransfer.files);
-        applyLoadedRepo(loaded, 'dropped-files');
-      } catch (err) {
-        setErrorMsg((err as Error).message);
-      } finally {
-        setLoadingMsg('');
-      }
+      applyLoadedRepo(loaded, label);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setLoadingMsg('');
     }
   };
 
@@ -282,7 +271,11 @@ export function App() {
         e.preventDefault();
         setIsDragging(true);
       }}
-      onDragLeave={() => setIsDragging(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragging(false);
+        }
+      }}
       onDrop={handleDrop}
     >
       {/* Hidden fallbacks for cross-browser folder / zip loading */}
